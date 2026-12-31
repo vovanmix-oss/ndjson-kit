@@ -1,0 +1,53 @@
+{
+  "name": "ndjson-kit",
+  "version": "0.1.0",
+  "description": "Zero-dependency Web-Streams & AsyncIterable NDJSON / JSONL streaming parser and serializer fixing Node object-stream null-EOF data loss (ndjson.js#6) with max-line-byte OOM protection.",
+  "license": "MIT",
+  "author": "vovanmix",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18.18.0"
+  },
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepare": "npm run build",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && tsc -p tsconfig.test.json && node --test dist-test/tests/*.test.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vovanmix-oss/ndjson-kit.git"
+  },
+  "homepage": "https://github.com/vovanmix-oss/ndjson-kit#readme",
+  "bugs": {
+    "url": "https://github.com/vovanmix-oss/ndjson-kit/issues"
+  },
+  "keywords": [
+    "ndjson",
+    "jsonl",
+    "json-lines",
+    "streaming",
+    "web-streams",
+    "transform-stream",
+    "opentelemetry",
+    "mcp"
+  ],
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "typescript": "^5.8.2"
+  }
+}
