@@ -19,6 +19,10 @@ for await (const record of parseNdjsonStream(res.body!)) {
 }
 ```
 
+## Real-World Verification
+
+Run `npm run verify:real` to stream 50,000 mixed CRLF + UTF-8 BOM + emoji + `null`-sentinel NDJSON records across 1 KiB TCP-style byte boundaries through both `parseNdjsonStream` and `createNdjsonParseStream`, plus pre-decode `maxLineBytes` OOM defense.
+
 ## License
 
 MIT

@@ -49,29 +49,48 @@ class IncrementalNdjsonDecoder<T> {
   private firstChunk = true;
 
   constructor(options: NdjsonParseOptions<T> = {}) {
-    this.maxLineBytes = options.maxLineBytes ?? DEFAULT_MAX_LINE_BYTES;
+    const maxBytes = options.maxLineBytes ?? DEFAULT_MAX_LINE_BYTES;
+    if (!Number.isFinite(maxBytes) || maxBytes <= 0) {
+      throw new RangeError(`maxLineBytes must be a positive finite number, got ${maxBytes}`);
+    }
+    this.maxLineBytes = Math.floor(maxBytes);
     this.skipEmpty = options.skipEmptyLines ?? true;
     this.onError = options.onError;
     this.reviver = options.reviver;
   }
 
   push(chunk: Uint8Array | string, emit: (record: T) => void): void {
-    // OOM guard BEFORE decoding a huge newline-free byte/string chunk into V8 heap
+    // OOM guard BEFORE decoding a huge newline-free byte chunk into V8 heap
     if (typeof chunk !== 'string') {
       let scanStart = 0;
+      let runningBytes = this.pendingBytes;
+      let lineOffset = 0;
+      // Ignore leading UTF-8 BOM (EF BB BF) on first chunk so valid maxLineBytes lines are not falsely rejected
+      if (
+        this.firstChunk &&
+        this.pendingBytes === 0 &&
+        chunk.byteLength >= 3 &&
+        chunk[0] === 0xef &&
+        chunk[1] === 0xbb &&
+        chunk[2] === 0xbf
+      ) {
+        scanStart = 3;
+      }
       while (scanStart < chunk.byteLength) {
         const nlByteIdx = chunk.indexOf(0x0a, scanStart);
-        const segLen = (nlByteIdx === -1 ? chunk.byteLength : nlByteIdx) - scanStart;
-        if (this.pendingBytes + segLen > this.maxLineBytes) {
-          throw new NdjsonLineTooLongError(this.lineNumber + 1, this.maxLineBytes);
+        const endIdx = nlByteIdx === -1 ? chunk.byteLength : nlByteIdx;
+        let segLen = endIdx - scanStart;
+        if (nlByteIdx !== -1 && segLen > 0 && chunk[endIdx - 1] === 0x0d) {
+          segLen -= 1;
+        }
+        if (runningBytes + segLen > this.maxLineBytes) {
+          throw new NdjsonLineTooLongError(this.lineNumber + lineOffset + 1, this.maxLineBytes);
         }
         if (nlByteIdx === -1) break;
-        // Simulate reset after newline for subsequent segments within the same raw buffer
         scanStart = nlByteIdx + 1;
-        this.pendingBytes = 0;
+        runningBytes = 0;
+        lineOffset += 1;
       }
-      // Restore accurate pendingBytes from current this.pending string before text loop
-      this.pendingBytes = this.pending.length === 0 ? 0 : this.encoder.encode(this.pending).byteLength;
     }
 
     let text = typeof chunk === 'string' ? chunk : this.decoder.decode(chunk, { stream: true });
@@ -97,7 +116,8 @@ class IncrementalNdjsonDecoder<T> {
       }
 
       const piece = text.slice(cursor, nlIdx);
-      const pieceBytes = this.encoder.encode(piece).byteLength;
+      const trimmedPiece = piece.endsWith('\r') ? piece.slice(0, -1) : piece;
+      const pieceBytes = this.encoder.encode(trimmedPiece).byteLength;
       if (this.pendingBytes + pieceBytes > this.maxLineBytes) {
         throw new NdjsonLineTooLongError(this.lineNumber + 1, this.maxLineBytes);
       }
@@ -167,15 +187,17 @@ export async function* parseNdjsonStream<T = unknown>(
         }
         if (value !== undefined) {
           dec.push(value, emit);
-          while (queue.length > 0) {
-            yield queue.shift()!;
+          for (let i = 0; i < queue.length; i += 1) {
+            yield queue[i]!;
           }
+          queue.length = 0;
         }
       }
       dec.finish(emit);
-      while (queue.length > 0) {
-        yield queue.shift()!;
+      for (let i = 0; i < queue.length; i += 1) {
+        yield queue[i]!;
       }
+      queue.length = 0;
     } finally {
       if (!streamDone) {
         await reader.cancel().catch(() => {});
@@ -188,14 +210,16 @@ export async function* parseNdjsonStream<T = unknown>(
 
   for await (const chunk of source as AsyncIterable<Uint8Array | string>) {
     dec.push(chunk, emit);
-    while (queue.length > 0) {
-      yield queue.shift()!;
+    for (let i = 0; i < queue.length; i += 1) {
+      yield queue[i]!;
     }
+    queue.length = 0;
   }
   dec.finish(emit);
-  while (queue.length > 0) {
-    yield queue.shift()!;
+  for (let i = 0; i < queue.length; i += 1) {
+    yield queue[i]!;
   }
+  queue.length = 0;
 }
 
 export function createNdjsonParseStream<T = unknown>(
