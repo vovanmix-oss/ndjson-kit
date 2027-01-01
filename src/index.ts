@@ -23,7 +23,7 @@ export class NdjsonSyntaxError extends Error {
 }
 
 export interface NdjsonParseOptions<T = unknown> {
-  /** Maximum byte/char length of a single line before throwing `NdjsonLineTooLongError` (default: 16 MiB). */
+  /** Maximum UTF-8 byte length of a single line before throwing `NdjsonLineTooLongError` (default: 16 MiB). */
   maxLineBytes?: number;
   /** Skip empty or whitespace-only lines (default: `true`). */
   skipEmptyLines?: boolean;
@@ -56,6 +56,24 @@ class IncrementalNdjsonDecoder<T> {
   }
 
   push(chunk: Uint8Array | string, emit: (record: T) => void): void {
+    // OOM guard BEFORE decoding a huge newline-free byte/string chunk into V8 heap
+    if (typeof chunk !== 'string') {
+      let scanStart = 0;
+      while (scanStart < chunk.byteLength) {
+        const nlByteIdx = chunk.indexOf(0x0a, scanStart);
+        const segLen = (nlByteIdx === -1 ? chunk.byteLength : nlByteIdx) - scanStart;
+        if (this.pendingBytes + segLen > this.maxLineBytes) {
+          throw new NdjsonLineTooLongError(this.lineNumber + 1, this.maxLineBytes);
+        }
+        if (nlByteIdx === -1) break;
+        // Simulate reset after newline for subsequent segments within the same raw buffer
+        scanStart = nlByteIdx + 1;
+        this.pendingBytes = 0;
+      }
+      // Restore accurate pendingBytes from current this.pending string before text loop
+      this.pendingBytes = this.pending.length === 0 ? 0 : this.encoder.encode(this.pending).byteLength;
+    }
+
     let text = typeof chunk === 'string' ? chunk : this.decoder.decode(chunk, { stream: true });
     if (this.firstChunk && text.length > 0) {
       this.firstChunk = false;
@@ -127,10 +145,6 @@ class IncrementalNdjsonDecoder<T> {
   }
 }
 
-/**
- * Parses an async/sync iterable or Web `ReadableStream` of bytes/strings into typed records,
- * preserving `null`, `false`, `0`, and `""` JSON lines without premature stream termination.
- */
 export async function* parseNdjsonStream<T = unknown>(
   source: ReadableStream<Uint8Array | string> | AsyncIterable<Uint8Array | string> | Iterable<Uint8Array | string>,
   options: NdjsonParseOptions<T> = {},
@@ -143,10 +157,14 @@ export async function* parseNdjsonStream<T = unknown>(
 
   if ('getReader' in source && typeof source.getReader === 'function') {
     const reader = source.getReader();
+    let streamDone = false;
     try {
       while (true) {
         const { done, value } = await reader.read();
-        if (done) break;
+        if (done) {
+          streamDone = true;
+          break;
+        }
         if (value !== undefined) {
           dec.push(value, emit);
           while (queue.length > 0) {
@@ -159,7 +177,11 @@ export async function* parseNdjsonStream<T = unknown>(
         yield queue.shift()!;
       }
     } finally {
-      await reader.cancel().catch(() => {});
+      if (!streamDone) {
+        await reader.cancel().catch(() => {});
+      } else {
+        reader.releaseLock();
+      }
     }
     return;
   }
@@ -176,10 +198,6 @@ export async function* parseNdjsonStream<T = unknown>(
   }
 }
 
-/**
- * Standard WHATWG `TransformStream<Uint8Array | string, T>` — noting Web Streams enqueue `null`
- * directly without triggering Node stream `push(null)` EOF!
- */
 export function createNdjsonParseStream<T = unknown>(
   options: NdjsonParseOptions<T> = {},
 ): TransformStream<Uint8Array | string, T> {
@@ -194,10 +212,16 @@ export function createNdjsonParseStream<T = unknown>(
   });
 }
 
+function serializeRecord(record: unknown): string | null {
+  const s = JSON.stringify(record);
+  return s === undefined ? null : s + '\n';
+}
+
 export function createNdjsonStringifyStream<T = unknown>(): TransformStream<T, string> {
   return new TransformStream<T, string>({
     transform(record, controller) {
-      controller.enqueue(JSON.stringify(record) + '\n');
+      const line = serializeRecord(record);
+      if (line !== null) controller.enqueue(line);
     },
   });
 }
@@ -206,7 +230,8 @@ export async function* stringifyNdjsonStream<T = unknown>(
   records: Iterable<T> | AsyncIterable<T>,
 ): AsyncGenerator<string, void, void> {
   for await (const rec of records) {
-    yield JSON.stringify(rec) + '\n';
+    const line = serializeRecord(rec);
+    if (line !== null) yield line;
   }
 }
 
@@ -222,6 +247,10 @@ export function parseNdjson<T = unknown>(text: string, options: NdjsonParseOptio
 }
 
 export function stringifyNdjson(records: readonly unknown[]): string {
-  if (records.length === 0) return '';
-  return records.map((r) => JSON.stringify(r)).join('\n') + '\n';
+  let out = '';
+  for (const r of records) {
+    const line = serializeRecord(r);
+    if (line !== null) out += line;
+  }
+  return out;
 }

@@ -1,0 +1,14 @@
+# ndjson-kit
+
+Zero-dependency Web-Streams & AsyncGenerator NDJSON / JSON Lines (`.jsonl`) parser and serializer fixing Node object-stream `null`-EOF data loss (`ndjson.js#6`) with pre-decode `maxLineBytes` OOM protection.
+
+## Install
+`npm install ndjson-kit`
+
+## Exports (`import { ... } from 'ndjson-kit'`)
+- `parseNdjsonStream<T>(source, options?)`: AsyncGenerator over `ReadableStream<Uint8Array | string>`, `AsyncIterable`, or `Iterable`. Preserves `null`, `false`, `0`, `""`.
+- `createNdjsonParseStream<T>(options?)`: WHATWG `TransformStream<Uint8Array | string, T>`.
+- `parseNdjson<T>(text, options?)`: Synchronous batch parser returning `T[]`.
+- `stringifyNdjson(records)` / `stringifyNdjsonStream(records)` / `createNdjsonStringifyStream()`: Serializers (unserializable `undefined` items are safely skipped instead of writing invalid `"undefined\n"` lines).
+- Options: `{ maxLineBytes?: number (default 16 MiB), skipEmptyLines?: boolean (default true), onError?: (err, line, raw) => void, reviver?: (val, line) => T }`.
+- Errors: `NdjsonLineTooLongError`, `NdjsonSyntaxError`.

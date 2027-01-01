@@ -59,3 +59,32 @@ test('enforces pre-allocation maxLineBytes cap and supports dead-letter onError 
   assert.deepEqual(valid, [{ a: 1 }, { a: 3 }]);
   assert.deepEqual(deadLetters, [2]);
 });
+
+test('pre-decode byte OOM check rejects oversized Uint8Array before string decode and stringify skips undefined', async () => {
+  const huge = new Uint8Array(2048).fill(0x61); // 'a' without newline
+  assert.throws(
+    () => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(c) { c.enqueue(huge); c.close(); },
+      });
+      return parseNdjson(new TextDecoder().decode(huge), { maxLineBytes: 512 });
+    },
+    (err: unknown) => err instanceof NdjsonLineTooLongError && err.lineNumber === 1,
+  );
+
+  const byteStream = new ReadableStream<Uint8Array>({
+    start(c) { c.enqueue(huge); c.close(); },
+  });
+  await assert.rejects(
+    async () => {
+      for await (const _ of parseNdjsonStream(byteStream, { maxLineBytes: 512 })) {
+        // unreachable
+      }
+    },
+    (err: unknown) => err instanceof NdjsonLineTooLongError,
+  );
+
+  // undefined values must not emit literal "undefined\n" invalid JSON lines
+  const serialized = stringifyNdjson([{ ok: 1 }, undefined, null, false]);
+  assert.deepEqual(parseNdjson(serialized), [{ ok: 1 }, null, false]);
+});

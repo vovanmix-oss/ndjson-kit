@@ -1,6 +1,6 @@
 {
   "name": "ndjson-kit",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Zero-dependency Web-Streams & AsyncIterable NDJSON / JSONL streaming parser and serializer fixing Node object-stream null-EOF data loss (ndjson.js#6) with max-line-byte OOM protection.",
   "license": "MIT",
   "author": "vovanmix",
@@ -16,7 +16,8 @@
   "files": [
     "dist",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "llms.txt"
   ],
   "engines": {
     "node": ">=18.18.0"
